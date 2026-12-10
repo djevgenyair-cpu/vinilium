@@ -1,4 +1,3 @@
-import 'package:flutter/painting.dart' show Offset;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vinilium/data/models.dart';
 import 'package:vinilium/widgets/turntable.dart';
