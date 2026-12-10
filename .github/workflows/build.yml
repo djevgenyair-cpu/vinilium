@@ -44,6 +44,7 @@ jobs:
         with:
           distribution: temurin
           java-version: "17"
+          cache: gradle
       - uses: subosito/flutter-action@v2
         with:
           flutter-version: "3.50.2"
@@ -52,7 +53,15 @@ jobs:
       - run: flutter pub get
       - run: flutter analyze
       - run: flutter test
-      - run: flutter build apk --release
+      - name: Build APK
+        # Maven Central sometimes answers 429 to CI runners; retry with a pause.
+        run: |
+          for attempt in 1 2 3; do
+            flutter build apk --release && exit 0
+            echo "Build attempt $attempt failed, retrying in $((attempt * 60))s"
+            sleep $((attempt * 60))
+          done
+          exit 1
       - name: Name the APK
         run: |
           mkdir -p ../dist
