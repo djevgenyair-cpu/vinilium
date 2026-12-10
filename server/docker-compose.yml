@@ -1,0 +1,10 @@
+services:
+  vinilium:
+    build: .
+    ports:
+      - "8000:8000"
+    environment:
+      VINILIUM_ADMIN_PASSWORD: ${VINILIUM_ADMIN_PASSWORD:?set VINILIUM_ADMIN_PASSWORD in .env}
+    volumes:
+      - ./data:/data
+    restart: unless-stopped

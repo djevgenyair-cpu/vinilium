@@ -1,0 +1,249 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>VINILIUM · админка</title>
+<style>
+  :root { --bg:#141210; --card:#1f1b18; --line:#3a332d; --text:#efe6dc; --muted:#a99c8e; --accent:#e0a458; --danger:#d9534f; }
+  * { box-sizing: border-box; }
+  body { margin:0; font:15px/1.45 system-ui, sans-serif; background:var(--bg); color:var(--text); }
+  header { padding:20px 28px; border-bottom:1px solid var(--line); display:flex; align-items:baseline; gap:12px; }
+  header h1 { margin:0; font-size:22px; letter-spacing:.2em; }
+  header span { color:var(--muted); }
+  main { max-width:1100px; margin:0 auto; padding:24px 28px 60px; }
+  section { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:20px; margin-bottom:24px; }
+  h2 { margin:0 0 14px; font-size:17px; }
+  .drop { border:2px dashed var(--line); border-radius:10px; padding:28px; text-align:center; color:var(--muted); cursor:pointer; transition:.15s; }
+  .drop.over { border-color:var(--accent); color:var(--text); }
+  .row { display:grid; grid-template-columns: 2fr 2fr 1fr; gap:12px; margin-top:14px; }
+  label { display:block; font-size:13px; color:var(--muted); margin-bottom:4px; }
+  input[type=text], input[type=number] { width:100%; padding:9px 10px; border-radius:8px; border:1px solid var(--line); background:#100e0c; color:var(--text); }
+  button { padding:9px 16px; border-radius:8px; border:0; background:var(--accent); color:#1a1410; font-weight:600; cursor:pointer; }
+  button.ghost { background:transparent; border:1px solid var(--line); color:var(--text); font-weight:500; }
+  button.danger { background:transparent; border:1px solid var(--danger); color:var(--danger); }
+  button:disabled { opacity:.5; cursor:default; }
+  .preview { display:grid; grid-template-columns:1fr 1fr; gap:16px; margin-top:14px; }
+  .side h3 { margin:0 0 6px; font-size:14px; color:var(--accent); }
+  ol { margin:0; padding-left:22px; color:var(--muted); }
+  .bar { height:6px; background:#100e0c; border-radius:3px; overflow:hidden; margin-top:12px; display:none; }
+  .bar div { height:100%; width:0; background:var(--accent); transition:width .2s; }
+  .status { margin-top:10px; min-height:20px; color:var(--muted); }
+  .albums { display:grid; grid-template-columns:repeat(auto-fill,minmax(230px,1fr)); gap:16px; }
+  .album { border:1px solid var(--line); border-radius:10px; overflow:hidden; background:#181513; display:flex; flex-direction:column; }
+  .album img, .album .nocover { width:100%; aspect-ratio:1; object-fit:cover; background:#2a2420; display:flex; align-items:center; justify-content:center; color:var(--muted); }
+  .album .meta { padding:10px 12px; flex:1; }
+  .album .meta b { display:block; }
+  .album .meta small { color:var(--muted); }
+  .album .actions { display:flex; flex-wrap:wrap; gap:6px; padding:0 12px 12px; }
+  .album .actions button { padding:6px 10px; font-size:13px; }
+  dialog { background:var(--card); color:var(--text); border:1px solid var(--line); border-radius:12px; width:min(720px, 94vw); }
+  dialog::backdrop { background:rgba(0,0,0,.6); }
+  .tracks { display:grid; grid-template-columns:1fr 1fr; gap:16px; }
+  .tracks ul { list-style:none; margin:0; padding:0; min-height:40px; }
+  .tracks li { display:flex; align-items:center; gap:6px; padding:6px 8px; border:1px solid var(--line); border-radius:6px; margin-bottom:6px; }
+  .tracks li span { flex:1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .tracks li button { padding:2px 8px; font-size:12px; }
+</style>
+</head>
+<body>
+<header><h1>VINILIUM</h1><span>загрузка пластинок</span></header>
+<main>
+  <section>
+    <h2>Новая пластинка</h2>
+    <div class="drop" id="drop">Перетащи сюда треки альбома (и обложку, если есть) или нажми, чтобы выбрать файлы</div>
+    <input type="file" id="files" multiple accept="audio/*,.flac,.m4a,.opus,image/*" hidden>
+    <div class="row">
+      <div><label>Название (если пусто, возьмётся из тегов)</label><input type="text" id="title"></div>
+      <div><label>Исполнитель</label><input type="text" id="artist"></div>
+      <div><label>Год</label><input type="number" id="year" min="1900" max="2100"></div>
+    </div>
+    <div class="row" style="grid-template-columns:1fr auto">
+      <div><label>Обложка (необязательно: иначе возьмётся из файла или из тегов)</label><input type="file" id="cover" accept="image/*"></div>
+      <div style="align-self:end"><button id="upload" disabled>Загрузить</button></div>
+    </div>
+    <div class="preview" id="preview"></div>
+    <div class="bar" id="bar"><div></div></div>
+    <div class="status" id="status"></div>
+  </section>
+
+  <section>
+    <h2>Пластинки <small id="count" style="color:var(--muted);font-weight:400"></small></h2>
+    <div class="albums" id="albums"></div>
+  </section>
+</main>
+
+<dialog id="edit">
+  <h2 id="editTitle">Стороны</h2>
+  <p style="color:var(--muted);margin-top:0">Двигай треки между сторонами и меняй порядок.</p>
+  <div class="tracks">
+    <div><h3 style="color:var(--accent)">Сторона A</h3><ul id="sideA"></ul></div>
+    <div><h3 style="color:var(--accent)">Сторона B</h3><ul id="sideB"></ul></div>
+  </div>
+  <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:16px">
+    <button class="ghost" id="editCancel">Отмена</button>
+    <button id="editSave">Сохранить</button>
+  </div>
+</dialog>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const AUDIO = /\.(mp3|flac|m4a|aac|ogg|opus|wav)$/i;
+let picked = [];
+
+const fmt = (ms) => { const s = Math.round(ms / 1000); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`; };
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const natural = (a, b) => a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: "base" });
+
+function setFiles(list) {
+  picked = Array.from(list);
+  const audio = picked.filter((f) => AUDIO.test(f.name)).sort(natural);
+  $("upload").disabled = audio.length === 0;
+  const half = Math.ceil(audio.length / 2);
+  const side = (name, items) => `<div class="side"><h3>Сторона ${name} · ${items.length}</h3><ol>${items.map((f) => `<li>${esc(f.name)}</li>`).join("")}</ol></div>`;
+  $("preview").innerHTML = audio.length
+    ? side("A", audio.slice(0, half)) + side("B", audio.slice(half))
+    : "";
+  $("status").textContent = audio.length
+    ? "Предпросмотр по именам файлов. Если у треков есть номера в тегах, сервер расставит по ним."
+    : (picked.length ? "Нет аудиофайлов среди выбранных." : "");
+}
+
+const drop = $("drop");
+drop.onclick = () => $("files").click();
+$("files").onchange = (e) => setFiles(e.target.files);
+drop.ondragover = (e) => { e.preventDefault(); drop.classList.add("over"); };
+drop.ondragleave = () => drop.classList.remove("over");
+drop.ondrop = (e) => { e.preventDefault(); drop.classList.remove("over"); setFiles(e.dataTransfer.files); };
+
+$("upload").onclick = () => {
+  const form = new FormData();
+  picked.forEach((f) => form.append("files", f, f.name));
+  const cover = $("cover").files[0];
+  if (cover) form.append("cover", cover, cover.name);
+  form.append("title", $("title").value);
+  form.append("artist", $("artist").value);
+  form.append("year", $("year").value);
+
+  const xhr = new XMLHttpRequest();
+  xhr.open("POST", "/api/admin/albums");
+  $("bar").style.display = "block";
+  $("upload").disabled = true;
+  xhr.upload.onprogress = (e) => {
+    if (e.lengthComputable) {
+      const p = (e.loaded / e.total) * 100;
+      $("bar").firstElementChild.style.width = p + "%";
+      $("status").textContent = p < 100 ? `Загрузка… ${Math.round(p)}%` : "Обработка на сервере…";
+    }
+  };
+  xhr.onload = () => {
+    $("bar").style.display = "none";
+    $("bar").firstElementChild.style.width = "0";
+    if (xhr.status === 201) {
+      const a = JSON.parse(xhr.responseText);
+      $("status").textContent = `Готово: «${a.title}», A: ${a.sides.A.tracks.length} тр., B: ${a.sides.B.tracks.length} тр.`;
+      ["title", "artist", "year"].forEach((id) => ($(id).value = ""));
+      $("cover").value = ""; $("files").value = ""; picked = []; $("preview").innerHTML = "";
+      loadAlbums();
+    } else {
+      $("upload").disabled = false;
+      let msg = xhr.statusText;
+      try { msg = JSON.parse(xhr.responseText).detail || msg; } catch {}
+      $("status").textContent = "Ошибка: " + msg;
+    }
+  };
+  xhr.onerror = () => { $("upload").disabled = false; $("status").textContent = "Сеть недоступна"; };
+  xhr.send(form);
+};
+
+async function loadAlbums() {
+  const res = await fetch("/api/albums?limit=200");
+  const data = await res.json();
+  $("count").textContent = `· ${data.total}`;
+  $("albums").innerHTML = data.albums.map((a) => `
+    <div class="album">
+      ${a.cover_url ? `<img src="${a.cover_url}?t=${Date.now()}" alt="">` : `<div class="nocover">без обложки</div>`}
+      <div class="meta"><b>${esc(a.title)}</b><small>${esc(a.artist)}${a.year ? " · " + a.year : ""} · ${a.track_count} тр. · ${fmt(a.duration_ms)}</small></div>
+      <div class="actions">
+        <button class="ghost" onclick="editSides(${a.id})">Стороны</button>
+        <button class="ghost" onclick="pickFor(${a.id}, 'tracks')">+ mp3</button>
+        <button class="ghost" onclick="pickFor(${a.id}, 'cover')">Обложка</button>
+        <button class="danger" onclick="removeAlbum(${a.id}, this)">Удалить</button>
+      </div>
+    </div>`).join("");
+}
+
+// Add tracks to an album or replace its cover.
+const extraInput = Object.assign(document.createElement("input"), { type: "file", hidden: true });
+document.body.appendChild(extraInput);
+function pickFor(id, kind) {
+  extraInput.multiple = kind === "tracks";
+  extraInput.accept = kind === "tracks" ? "audio/*,.flac,.m4a,.opus" : "image/*";
+  extraInput.value = "";
+  extraInput.onchange = async () => {
+    const form = new FormData();
+    const files = Array.from(extraInput.files);
+    if (!files.length) return;
+    if (kind === "tracks") files.forEach((f) => form.append("files", f, f.name));
+    else form.append("cover", files[0], files[0].name);
+    $("status").textContent = kind === "tracks" ? "Добавляю треки…" : "Меняю обложку…";
+    const res = await fetch(kind === "tracks" ? `/api/admin/albums/${id}/tracks` : `/api/admin/albums/${id}/cover`,
+      { method: kind === "tracks" ? "POST" : "PUT", body: form });
+    if (res.ok) {
+      const a = await res.json();
+      $("status").textContent = kind === "tracks"
+        ? `«${a.title}»: теперь A: ${a.sides.A.tracks.length} тр., B: ${a.sides.B.tracks.length} тр.`
+        : `Обложка «${a.title}» обновлена`;
+      loadAlbums();
+    } else {
+      let msg = res.statusText;
+      try { msg = (await res.json()).detail || msg; } catch {}
+      $("status").textContent = "Ошибка: " + msg;
+    }
+  };
+  extraInput.click();
+}
+
+async function removeAlbum(id, btn) {
+  if (btn.dataset.armed !== "1") { btn.dataset.armed = "1"; btn.textContent = "Точно?"; return; }
+  const res = await fetch(`/api/admin/albums/${id}`, { method: "DELETE" });
+  if (res.ok) loadAlbums();
+}
+
+let editing = null;
+function renderSides() {
+  const item = (t, side, i, list) => `<li><span>${esc(t.title)} · ${fmt(t.duration_ms)}</span>
+    <button class="ghost" ${i === 0 ? "disabled" : ""} onclick="moveTrack('${side}',${i},-1)">↑</button>
+    <button class="ghost" ${i === list.length - 1 ? "disabled" : ""} onclick="moveTrack('${side}',${i},1)">↓</button>
+    <button class="ghost" onclick="switchSide('${side}',${i})">${side === "A" ? "→ B" : "← A"}</button></li>`;
+  $("sideA").innerHTML = editing.A.map((t, i, l) => item(t, "A", i, l)).join("");
+  $("sideB").innerHTML = editing.B.map((t, i, l) => item(t, "B", i, l)).join("");
+}
+function moveTrack(side, i, d) { const l = editing[side]; [l[i], l[i + d]] = [l[i + d], l[i]]; renderSides(); }
+function switchSide(side, i) {
+  const other = side === "A" ? "B" : "A";
+  const [t] = editing[side].splice(i, 1);
+  if (side === "A") editing.B.unshift(t); else editing.A.push(t);
+  renderSides();
+}
+async function editSides(id) {
+  const a = await (await fetch(`/api/albums/${id}`)).json();
+  editing = { id, A: a.sides.A.tracks, B: a.sides.B.tracks };
+  $("editTitle").textContent = `Стороны · ${a.title}`;
+  renderSides();
+  $("edit").showModal();
+}
+$("editCancel").onclick = () => $("edit").close();
+$("editSave").onclick = async () => {
+  const res = await fetch(`/api/admin/albums/${editing.id}`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ side_a: editing.A.map((t) => t.id), side_b: editing.B.map((t) => t.id) }),
+  });
+  if (res.ok) { $("edit").close(); loadAlbums(); }
+};
+
+loadAlbums();
+</script>
+</body>
+</html>
