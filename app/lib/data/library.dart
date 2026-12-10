@@ -73,8 +73,9 @@ class Library extends ChangeNotifier {
       _updatedAt = DateTime.now();
       final f = await _cacheFile();
       await f.writeAsString(jsonEncode(_albums.map((a) => a.toJson()).toList()));
-    } catch (e) {
-      _error = 'Нет связи с сервером';
+    } catch (e, st) {
+      debugPrint('Library refresh failed: $e\n$st');
+      _error = 'Нет связи с сервером (${describeError(e)})';
     } finally {
       _loading = false;
       notifyListeners();
@@ -89,4 +90,18 @@ class Library extends ChangeNotifier {
     if (res.statusCode != 200) throw HttpException('HTTP ${res.statusCode}');
     return Album.fromJson(jsonDecode(utf8.decode(res.bodyBytes)) as Map<String, dynamic>);
   }
+}
+
+/// Short, human-readable reason for a failed request, shown in the app so a
+/// connection problem can be told apart from a bad server answer.
+String describeError(Object e) {
+  if (e is TimeoutException) return 'сервер не ответил за ${Library.timeout.inSeconds} с';
+  if (e is SocketException) {
+    final os = e.osError;
+    return os == null ? e.message : '${e.message}: ${os.message} (${os.errorCode})';
+  }
+  if (e is HttpException) return e.message;
+  if (e is FormatException) return 'непонятный ответ сервера: ${e.message}';
+  final text = e.toString();
+  return text.length > 200 ? '${text.substring(0, 200)}…' : text;
 }

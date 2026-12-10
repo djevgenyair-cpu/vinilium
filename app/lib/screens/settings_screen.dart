@@ -2,6 +2,7 @@ import 'package:http/http.dart' as http;
 import 'package:material_ui/material_ui.dart';
 
 import '../app_scope.dart';
+import '../data/library.dart';
 
 class SettingsScreen extends StatefulWidget {
   const SettingsScreen({super.key});
@@ -40,9 +41,17 @@ class _SettingsScreenState extends State<SettingsScreen> {
       final res = await http
           .get(Uri.parse(settings.resolve('/api/health')))
           .timeout(const Duration(seconds: 6));
-      status = res.statusCode == 200 ? 'Сервер на связи' : 'Сервер ответил ошибкой ${res.statusCode}';
-    } catch (_) {
-      status = 'Не удаётся подключиться. Проверьте адрес и что телефон в той же сети.';
+      if (res.statusCode != 200) {
+        status = 'Сервер ответил ошибкой ${res.statusCode}';
+      } else {
+        // Also load the record list, so a problem there shows up here too.
+        if (!mounted) return;
+        final library = AppScope.read(context).library;
+        await library.refresh();
+        status = library.error ?? 'Сервер на связи, пластинок: ${library.albums.length}';
+      }
+    } catch (e) {
+      status = 'Не удаётся подключиться к ${settings.serverUrl}: ${describeError(e)}';
     }
     if (!mounted) return;
     setState(() {
