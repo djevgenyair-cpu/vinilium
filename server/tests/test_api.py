@@ -25,7 +25,9 @@ def make_wav(seconds: float = 1.0) -> bytes:
 @pytest.fixture()
 def client(tmp_path, monkeypatch):
     monkeypatch.setenv("VINILIUM_DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("VINILIUM_ADMIN_USER", "admin")
     monkeypatch.setenv("VINILIUM_ADMIN_PASSWORD", PASSWORD)
+    monkeypatch.delenv("VINILIUM_ADMIN_PASSWORD_HASH", raising=False)
     from app import config, db, main
 
     importlib.reload(config)
@@ -147,3 +149,46 @@ def test_add_tracks_resplits(client):
     sides = r.json()["sides"]
     assert [t["title"] for t in sides["A"]["tracks"]] == ["1", "2", "3"]
     assert [t["title"] for t in sides["B"]["tracks"]] == ["4", "5"]
+
+
+def test_login_page_flow(client):
+    r = client.get("/admin", follow_redirects=False)
+    assert r.status_code == 303 and r.headers["location"] == "/login"
+
+    r = client.post("/login", data={"username": "admin", "password": "nope"}, follow_redirects=False)
+    assert r.status_code == 401
+    assert "Неверный логин или пароль" in r.text
+    r = client.post("/login", data={"username": "root", "password": PASSWORD}, follow_redirects=False)
+    assert r.status_code == 401
+
+    r = client.post("/login", data={"username": "admin", "password": PASSWORD}, follow_redirects=False)
+    assert r.status_code == 303 and r.headers["location"] == "/admin"
+    assert client.get("/admin").status_code == 200
+    # The session cookie also unlocks the upload API.
+    r = client.post("/api/admin/albums", files=[("files", ("1.wav", make_wav(), "audio/wav"))])
+    assert r.status_code == 201
+
+    client.post("/logout")
+    client.cookies.clear()
+    assert client.get("/admin", follow_redirects=False).status_code == 303
+
+
+def test_forged_cookie_rejected(client):
+    import base64
+    import time
+
+    raw = f"admin|{int(time.time()) + 999}|deadbeef"
+    client.cookies.set("vinilium_session", base64.urlsafe_b64encode(raw.encode()).decode())
+    assert client.get("/admin", follow_redirects=False).status_code == 303
+
+
+def test_password_hash(client, monkeypatch):
+    from app import auth, config
+
+    stored = auth.hash_password("s3cret")
+    assert auth.verify_password("s3cret", stored)
+    assert not auth.verify_password("other", stored)
+    monkeypatch.setattr(config, "ADMIN_PASSWORD", "")
+    monkeypatch.setattr(config, "ADMIN_PASSWORD_HASH", stored)
+    assert client.get("/admin", auth=("admin", "s3cret")).status_code == 200
+    assert client.post("/login", data={"username": "admin", "password": PASSWORD}).status_code == 401

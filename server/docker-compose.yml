@@ -4,7 +4,9 @@ services:
     ports:
       - "8000:8000"
     environment:
+      VINILIUM_ADMIN_USER: ${VINILIUM_ADMIN_USER:-admin}
       VINILIUM_ADMIN_PASSWORD: ${VINILIUM_ADMIN_PASSWORD:?set VINILIUM_ADMIN_PASSWORD in .env}
+      VINILIUM_SECRET_KEY: ${VINILIUM_SECRET_KEY:-}
     volumes:
       - ./data:/data
     restart: unless-stopped

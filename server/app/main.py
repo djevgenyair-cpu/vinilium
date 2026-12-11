@@ -1,22 +1,20 @@
+import asyncio
 import mimetypes
-import secrets
-import uuid
 import shutil
+import uuid
+from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Annotated
 
-from contextlib import asynccontextmanager
-
-from fastapi import Depends, FastAPI, File, Form, HTTPException, UploadFile
+from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, HTMLResponse
+from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse
 from fastapi.security import HTTPBasic, HTTPBasicCredentials
 from pydantic import BaseModel
 
-from . import config, db
+from . import auth, config, db
 from .metadata import extract_cover, natural_key, read_track_info
 from .sides import split_sides
-
 
 
 @asynccontextmanager
@@ -29,18 +27,24 @@ app = FastAPI(title="VINILIUM server", version="0.1.0", lifespan=lifespan)
 app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["GET"], allow_headers=["*"])
 
 STATIC_DIR = Path(__file__).parent / "static"
-_basic = HTTPBasic(realm="VINILIUM admin")
+_basic = HTTPBasic(realm="VINILIUM admin", auto_error=False)
 CHUNK = 1024 * 1024
 
 
 # --------------------------------------------------------------------------- auth
 
-def require_admin(creds: Annotated[HTTPBasicCredentials, Depends(_basic)]) -> None:
-    if not config.ADMIN_PASSWORD:
-        raise HTTPException(503, "Set VINILIUM_ADMIN_PASSWORD to enable uploads")
-    ok = secrets.compare_digest(creds.password.encode(), config.ADMIN_PASSWORD.encode())
-    if not ok:
-        raise HTTPException(401, "Wrong password", headers={"WWW-Authenticate": 'Basic realm="VINILIUM admin"'})
+def is_admin(request: Request, creds: HTTPBasicCredentials | None) -> bool:
+    if auth.session_valid(request.cookies.get(auth.COOKIE)):
+        return True
+    # HTTP Basic still works for scripts and curl.
+    return creds is not None and auth.check_credentials(creds.username, creds.password)
+
+
+def require_admin(request: Request, creds: Annotated[HTTPBasicCredentials | None, Depends(_basic)]) -> None:
+    if not config.admin_configured():
+        raise HTTPException(503, "Admin login is not configured (VINILIUM_ADMIN_USER / VINILIUM_ADMIN_PASSWORD)")
+    if not is_admin(request, creds):
+        raise HTTPException(401, "Login required")
 
 
 Admin = Annotated[None, Depends(require_admin)]
@@ -152,8 +156,56 @@ def get_audio(track_id: int):
 
 @app.get("/", include_in_schema=False)
 @app.get("/admin", include_in_schema=False)
-def admin_page(_: Admin):
+def admin_page(request: Request, creds: Annotated[HTTPBasicCredentials | None, Depends(_basic)]):
+    if not is_admin(request, creds):
+        return RedirectResponse("/login", status_code=303)
     return HTMLResponse((STATIC_DIR / "admin.html").read_text(encoding="utf-8"))
+
+
+def _login_page(error: str = "", username: str = "") -> HTMLResponse:
+    html = (STATIC_DIR / "login.html").read_text(encoding="utf-8")
+    error_html = f'<p class="error">{_escape(error)}</p>' if error else ""
+    html = html.replace("{{error}}", error_html).replace("{{username}}", _escape(username))
+    return HTMLResponse(html, status_code=401 if error else 200)
+
+
+def _escape(text: str) -> str:
+    return (
+        text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace('"', "&quot;").replace("'", "&#39;")
+    )
+
+
+@app.get("/login", include_in_schema=False)
+def login_form(request: Request):
+    if auth.session_valid(request.cookies.get(auth.COOKIE)):
+        return RedirectResponse("/admin", status_code=303)
+    if not config.admin_configured():
+        return _login_page("Логин и пароль администратора не заданы на сервере.")
+    return _login_page()
+
+
+@app.post("/login", include_in_schema=False)
+async def login(username: Annotated[str, Form()] = "", password: Annotated[str, Form()] = ""):
+    if not auth.check_credentials(username, password):
+        await asyncio.sleep(1)  # slows down password guessing
+        return _login_page("Неверный логин или пароль", username)
+    response = RedirectResponse("/admin", status_code=303)
+    response.set_cookie(
+        auth.COOKIE,
+        auth.make_session(),
+        max_age=auth.SESSION_DAYS * 86400,
+        httponly=True,
+        samesite="strict",
+        secure=config.SECURE_COOKIES,
+    )
+    return response
+
+
+@app.post("/logout", include_in_schema=False)
+def logout():
+    response = RedirectResponse("/login", status_code=303)
+    response.delete_cookie(auth.COOKIE)
+    return response
 
 
 async def _save_upload(upload: UploadFile, dest: Path) -> int:

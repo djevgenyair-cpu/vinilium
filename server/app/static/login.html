@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>VINILIUM · вход</title>
+<style>
+  :root { --bg:#141210; --card:#1f1b18; --line:#3a332d; --text:#efe6dc; --muted:#a99c8e; --accent:#e0a458; --danger:#e57373; }
+  * { box-sizing: border-box; }
+  body { margin:0; min-height:100vh; display:flex; align-items:center; justify-content:center; font:15px/1.45 system-ui, sans-serif; background:var(--bg); color:var(--text); }
+  form { width:min(360px, 92vw); background:var(--card); border:1px solid var(--line); border-radius:14px; padding:28px; }
+  .disc { width:64px; height:64px; margin:0 auto 14px; border-radius:50%; background:radial-gradient(circle, #141210 0 6%, var(--accent) 7% 30%, #0c0c0e 31% 100%); box-shadow:0 4px 14px rgba(0,0,0,.6); }
+  h1 { margin:0 0 20px; text-align:center; letter-spacing:.25em; font-size:20px; }
+  label { display:block; font-size:13px; color:var(--muted); margin:12px 0 4px; }
+  input { width:100%; padding:10px 12px; border-radius:8px; border:1px solid var(--line); background:#100e0c; color:var(--text); font-size:15px; }
+  input:focus { outline:none; border-color:var(--accent); }
+  button { width:100%; margin-top:20px; padding:11px; border-radius:8px; border:0; background:var(--accent); color:#1a1410; font-weight:700; font-size:15px; cursor:pointer; }
+  .error { color:var(--danger); margin:0 0 4px; text-align:center; }
+</style>
+</head>
+<body>
+<form method="post" action="/login">
+  <div class="disc"></div>
+  <h1>VINILIUM</h1>
+  {{error}}
+  <label for="username">Логин</label>
+  <input id="username" name="username" value="{{username}}" autocomplete="username" autofocus required>
+  <label for="password">Пароль</label>
+  <input id="password" name="password" type="password" autocomplete="current-password" required>
+  <button type="submit">Войти</button>
+</form>
+</body>
+</html>

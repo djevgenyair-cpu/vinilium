@@ -47,7 +47,9 @@
 </style>
 </head>
 <body>
-<header><h1>VINILIUM</h1><span>загрузка пластинок</span></header>
+<header><h1>VINILIUM</h1><span>загрузка пластинок</span>
+  <form method="post" action="/logout" style="margin-left:auto"><button class="ghost" type="submit">Выйти</button></form>
+</header>
 <main>
   <section>
     <h2>Новая пластинка</h2>
@@ -88,6 +90,13 @@
 
 <script>
 const $ = (id) => document.getElementById(id);
+// Session expired or logged out in another tab: back to the login page.
+const _fetch = window.fetch;
+window.fetch = async (...args) => {
+  const res = await _fetch(...args);
+  if (res.status === 401) location.href = "/login";
+  return res;
+};
 const AUDIO = /\.(mp3|flac|m4a|aac|ogg|opus|wav)$/i;
 let picked = [];
 
@@ -137,6 +146,7 @@ $("upload").onclick = () => {
     }
   };
   xhr.onload = () => {
+    if (xhr.status === 401) { location.href = "/login"; return; }
     $("bar").style.display = "none";
     $("bar").firstElementChild.style.width = "0";
     if (xhr.status === 201) {

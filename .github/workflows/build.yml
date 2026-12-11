@@ -27,11 +27,44 @@ jobs:
       - name: Package server
         run: |
           mkdir -p ../dist
-          tar czf ../dist/vinilium-server.tar.gz --exclude=__pycache__ --exclude=data app requirements.txt Dockerfile docker-compose.yml
+          tar czf ../dist/vinilium-server.tar.gz --exclude=__pycache__ --exclude=data --transform 's,^,vinilium-server/,' app requirements.txt install.sh Dockerfile docker-compose.yml
       - uses: actions/upload-artifact@v4
         with:
           name: vinilium-server
           path: dist/vinilium-server.tar.gz
+
+  install-ubuntu:
+    # Runs the real installer on a clean Ubuntu 22.04 machine with systemd.
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install with install.sh
+        working-directory: server
+        env:
+          VINILIUM_ADMIN_USER: tester
+          VINILIUM_ADMIN_PASSWORD: install-test-pass
+          VINILIUM_PORT: "8011"
+        run: sudo -E ./install.sh
+      - name: Check service, login and upload
+        run: |
+          set -e
+          systemctl is-active vinilium
+          curl -fsS http://127.0.0.1:8011/api/health
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8011/admin)" = 303
+          test "$(curl -s -o /dev/null -w '%{http_code}' -d username=tester -d password=wrong http://127.0.0.1:8011/login)" = 401
+          curl -fsS -c jar -o /dev/null -d username=tester -d password=install-test-pass http://127.0.0.1:8011/login -w '%{http_code}\n'
+          curl -fsS -b jar -o /dev/null http://127.0.0.1:8011/admin
+          sudo apt-get install -y -qq ffmpeg >/dev/null
+          ffmpeg -loglevel error -f lavfi -i sine=d=1 /tmp/t1.mp3
+          curl -fsS -b jar -F files=@/tmp/t1.mp3 http://127.0.0.1:8011/api/admin/albums | head -c 200; echo
+          sudo ls -la /etc/vinilium /var/lib/vinilium/media
+      - name: Update keeps the login
+        working-directory: server
+        run: |
+          sudo ./install.sh
+          curl -fsS -o /dev/null -d username=tester -d password=install-test-pass http://127.0.0.1:8011/login -w '%{http_code}\n'
+      - if: failure()
+        run: sudo journalctl -u vinilium -n 80 --no-pager
 
   android:
     runs-on: ubuntu-latest
@@ -72,7 +105,7 @@ jobs:
           path: dist/vinilium.apk
 
   release:
-    needs: [server, android]
+    needs: [server, install-ubuntu, android]
     if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     steps:
@@ -84,7 +117,7 @@ jobs:
         with:
           tag_name: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || format('build-{0}', github.run_number) }}
           name: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || format('Сборка {0}', github.run_number) }}
-          prerelease: ${{ !startsWith(github.ref, 'refs/tags/') }}
+          prerelease: false
           files: |
             dist/vinilium.apk
             dist/vinilium-server.tar.gz

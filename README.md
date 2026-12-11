@@ -10,8 +10,8 @@ app/      Flutter (Android, iOS): список пластинок и проиг�
 
 ## Сервер
 
-Админка открывается в браузере по адресу сервера (`/admin`), вход по паролю
-(имя пользователя любое). В ней можно:
+Админка открывается в браузере по адресу сервера (`/admin`), вход по логину
+и паролю, которые задаются при установке. В ней можно:
 
 - создать пластинку: перетащить mp3 (или flac, m4a, ogg, wav) и обложку;
   название, исполнитель и год берутся из тегов, если не заданы;
@@ -22,11 +22,21 @@ app/      Flutter (Android, iOS): список пластинок и проиг�
 - добавить треки в существующую пластинку (стороны пересчитываются),
   заменить обложку, вручную перенести треки между сторонами, удалить пластинку.
 
+### Установка на Ubuntu 22.04
+
+Пошагово: [docs/INSTALL_UBUNTU.md](docs/INSTALL_UBUNTU.md). Коротко:
+
+```bash
+git clone https://github.com/djevgenyair-cpu/vinilium.git
+cd vinilium/server
+sudo ./install.sh     # спросит логин, пароль и порт
+```
+
 ### Запуск в Docker
 
 ```bash
 cd server
-echo "VINILIUM_ADMIN_PASSWORD=придумайте-пароль" > .env
+printf 'VINILIUM_ADMIN_USER=admin\nVINILIUM_ADMIN_PASSWORD=придумайте-пароль\n' > .env
 docker compose up -d --build
 ```
 
@@ -38,7 +48,7 @@ docker compose up -d --build
 cd server
 python -m venv .venv && . .venv/bin/activate
 pip install -r requirements-dev.txt
-VINILIUM_ADMIN_PASSWORD=пароль uvicorn app.main:app --host 0.0.0.0 --port 8000
+VINILIUM_ADMIN_USER=admin VINILIUM_ADMIN_PASSWORD=пароль uvicorn app.main:app --host 0.0.0.0 --port 8000
 pytest   # тесты
 ```
 
@@ -56,7 +66,8 @@ pytest   # тесты
 | PATCH | `/api/admin/albums/{id}` | название, исполнитель, год, раскладка сторон |
 | DELETE | `/api/admin/albums/{id}` | удалить |
 
-Методы `/api/admin/*` требуют HTTP Basic с паролем из `VINILIUM_ADMIN_PASSWORD`.
+Методы `/api/admin/*` требуют входа: cookie после `/login` или HTTP Basic
+с логином и паролем администратора (удобно для скриптов и curl).
 
 ## Приложение
 
