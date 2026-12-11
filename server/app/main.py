@@ -20,7 +20,21 @@ from .sides import split_sides
 @asynccontextmanager
 async def lifespan(_app):
     db.init()
+    _fill_track_artists()
     yield
+
+
+def _fill_track_artists() -> None:
+    """Reads the artist of tracks uploaded before track artists were stored."""
+    with db.connect() as conn:
+        rows = conn.execute(
+            "SELECT t.id, t.file, a.artist AS album_artist FROM tracks t JOIN albums a ON a.id = t.album_id"
+            " WHERE t.artist IS NULL"
+        ).fetchall()
+        for r in rows:
+            path = config.MEDIA_DIR / r["file"]
+            artist = read_track_info(path, "").track_artist if path.is_file() else ""
+            conn.execute("UPDATE tracks SET artist = ? WHERE id = ?", (artist or r["album_artist"] or "", r["id"]))
 
 
 app = FastAPI(title="VINILIUM server", version="0.1.0", lifespan=lifespan)
@@ -59,15 +73,16 @@ def _album_summary(row, track_count: int, duration_ms: int) -> dict:
         "artist": row["artist"],
         "year": row["year"],
         "created_at": row["created_at"],
+        "enabled": bool(row["enabled"]),
         "cover_url": f"/api/albums/{row['id']}/cover" if row["cover_file"] else None,
         "track_count": track_count,
         "duration_ms": duration_ms,
     }
 
 
-def _album_detail(conn, album_id: int) -> dict:
+def _album_detail(conn, album_id: int, public: bool = False) -> dict:
     row = conn.execute("SELECT * FROM albums WHERE id = ?", (album_id,)).fetchone()
-    if row is None:
+    if row is None or (public and not row["enabled"]):
         raise HTTPException(404, "Album not found")
     tracks = conn.execute(
         "SELECT * FROM tracks WHERE album_id = ? ORDER BY side, position", (album_id,)
@@ -79,6 +94,7 @@ def _album_detail(conn, album_id: int) -> dict:
                 "id": t["id"],
                 "position": t["position"],
                 "title": t["title"],
+                "artist": t["artist"] or row["artist"],
                 "duration_ms": t["duration_ms"],
                 "size_bytes": t["size_bytes"],
                 "ext": Path(t["file"]).suffix.lstrip("."),
@@ -101,29 +117,36 @@ def health():
     return {"ok": True}
 
 
-@app.get("/api/albums")
-def list_albums(limit: int = 50, offset: int = 0):
-    limit = max(1, min(limit, 200))
+def _list_albums(limit: int, offset: int, include_disabled: bool) -> dict:
+    limit = max(1, min(limit, 500))
+    where = "" if include_disabled else "WHERE a.enabled = 1"
     with db.connect() as conn:
         rows = conn.execute(
-            """
+            f"""
             SELECT a.*, COUNT(t.id) AS track_count, COALESCE(SUM(t.duration_ms), 0) AS duration_ms
             FROM albums a LEFT JOIN tracks t ON t.album_id = a.id
+            {where}
             GROUP BY a.id ORDER BY a.created_at DESC, a.id DESC LIMIT ? OFFSET ?
             """,
             (limit, max(0, offset)),
         ).fetchall()
-        total = conn.execute("SELECT COUNT(*) FROM albums").fetchone()[0]
+        total = conn.execute(f"SELECT COUNT(*) FROM albums a {where}").fetchone()[0]
     return {
         "total": total,
         "albums": [_album_summary(r, r["track_count"], r["duration_ms"]) for r in rows],
     }
 
 
+@app.get("/api/albums")
+def list_albums(limit: int = 50, offset: int = 0):
+    """Records shown in the app: newest first, disabled ones left out."""
+    return _list_albums(limit, offset, include_disabled=False)
+
+
 @app.get("/api/albums/{album_id}")
 def get_album(album_id: int):
     with db.connect() as conn:
-        return _album_detail(conn, album_id)
+        return _album_detail(conn, album_id, public=True)
 
 
 @app.get("/api/albums/{album_id}/cover")
@@ -142,7 +165,10 @@ def get_cover(album_id: int):
 def get_audio(track_id: int):
     """Streams the audio file. Supports HTTP Range so the player can seek."""
     with db.connect() as conn:
-        row = conn.execute("SELECT file FROM tracks WHERE id = ?", (track_id,)).fetchone()
+        row = conn.execute(
+            "SELECT t.file FROM tracks t JOIN albums a ON a.id = t.album_id WHERE t.id = ? AND a.enabled = 1",
+            (track_id,),
+        ).fetchone()
     if row is None:
         raise HTTPException(404, "Track not found")
     path = config.MEDIA_DIR / row["file"]
@@ -292,7 +318,9 @@ async def create_album(
         rows = []
         for side, items in (("A", side_a), ("B", side_b)):
             for pos, (_, path, size, info) in enumerate(items, start=1):
-                rows.append((album_id, side, pos, info.title, info.duration_ms, f"{album_id}/{path.name}", size))
+                rows.append(
+                    (album_id, side, pos, info.title, info.track_artist, info.duration_ms, f"{album_id}/{path.name}", size)
+                )
 
         with db.connect() as conn:
             conn.execute(
@@ -300,8 +328,8 @@ async def create_album(
                 (album_title, album_artist, album_year, cover_file, album_id),
             )
             conn.executemany(
-                "INSERT INTO tracks (album_id, side, position, title, duration_ms, file, size_bytes)"
-                " VALUES (?, ?, ?, ?, ?, ?, ?)",
+                "INSERT INTO tracks (album_id, side, position, title, artist, duration_ms, file, size_bytes)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
                 rows,
             )
             return _album_detail(conn, album_id)
@@ -333,9 +361,9 @@ async def add_tracks(
         with db.connect() as conn:
             new_ids = [
                 conn.execute(
-                    "INSERT INTO tracks (album_id, side, position, title, duration_ms, file, size_bytes)"
-                    " VALUES (?, 'B', 0, ?, ?, ?, ?)",
-                    (album_id, info.title, info.duration_ms, f"{album_id}/{path.name}", size),
+                    "INSERT INTO tracks (album_id, side, position, title, artist, duration_ms, file, size_bytes)"
+                    " VALUES (?, 'B', 0, ?, ?, ?, ?, ?)",
+                    (album_id, info.title, info.track_artist, info.duration_ms, f"{album_id}/{path.name}", size),
                 ).lastrowid
                 for _, path, size, info in saved
             ]
@@ -350,10 +378,24 @@ async def add_tracks(
         raise
 
 
+@app.get("/api/admin/albums")
+def admin_list_albums(_: Admin, limit: int = 500, offset: int = 0):
+    """All records, including disabled ones."""
+    return _list_albums(limit, offset, include_disabled=True)
+
+
+@app.get("/api/admin/albums/{album_id}")
+def admin_get_album(album_id: int, _: Admin):
+    with db.connect() as conn:
+        return _album_detail(conn, album_id)
+
+
 class AlbumUpdate(BaseModel):
     title: str | None = None
     artist: str | None = None
     year: int | None = None
+    # False hides the record from the app without deleting it.
+    enabled: bool | None = None
     # Optional new layout: track ids in play order for each side.
     side_a: list[int] | None = None
     side_b: list[int] | None = None
@@ -364,10 +406,16 @@ def update_album(album_id: int, body: AlbumUpdate, _: Admin):
     with db.connect() as conn:
         if conn.execute("SELECT 1 FROM albums WHERE id = ?", (album_id,)).fetchone() is None:
             raise HTTPException(404, "Album not found")
-        for field in ("title", "artist", "year"):
+        if body.title is not None and not body.title.strip():
+            raise HTTPException(400, "Title cannot be empty")
+        for field in ("title", "artist"):
             value = getattr(body, field)
             if value is not None:
-                conn.execute(f"UPDATE albums SET {field} = ? WHERE id = ?", (value, album_id))
+                conn.execute(f"UPDATE albums SET {field} = ? WHERE id = ?", (value.strip(), album_id))
+        if "year" in body.model_fields_set:
+            conn.execute("UPDATE albums SET year = ? WHERE id = ?", (body.year, album_id))
+        if body.enabled is not None:
+            conn.execute("UPDATE albums SET enabled = ? WHERE id = ?", (int(body.enabled), album_id))
         if body.side_a is not None or body.side_b is not None:
             existing = {r[0] for r in conn.execute("SELECT id FROM tracks WHERE album_id = ?", (album_id,))}
             a, b = body.side_a or [], body.side_b or []
@@ -377,6 +425,26 @@ def update_album(album_id: int, body: AlbumUpdate, _: Admin):
                 for pos, track_id in enumerate(ids, start=1):
                     conn.execute("UPDATE tracks SET side = ?, position = ? WHERE id = ?", (side, pos, track_id))
         return _album_detail(conn, album_id)
+
+
+class TrackUpdate(BaseModel):
+    title: str | None = None
+    artist: str | None = None
+
+
+@app.patch("/api/admin/tracks/{track_id}")
+def update_track(track_id: int, body: TrackUpdate, _: Admin):
+    with db.connect() as conn:
+        row = conn.execute("SELECT album_id FROM tracks WHERE id = ?", (track_id,)).fetchone()
+        if row is None:
+            raise HTTPException(404, "Track not found")
+        if body.title is not None:
+            if not body.title.strip():
+                raise HTTPException(400, "Title cannot be empty")
+            conn.execute("UPDATE tracks SET title = ? WHERE id = ?", (body.title.strip(), track_id))
+        if body.artist is not None:
+            conn.execute("UPDATE tracks SET artist = ? WHERE id = ?", (body.artist.strip(), track_id))
+        return _album_detail(conn, row["album_id"])
 
 
 @app.put("/api/admin/albums/{album_id}/cover")

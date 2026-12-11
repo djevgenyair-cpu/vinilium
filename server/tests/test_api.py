@@ -137,6 +137,7 @@ def test_tags_and_embedded_cover_from_mp3(client, tmp_path):
         files.append(("files", (f"z{3 - n}.mp3", out.read_bytes(), "audio/mpeg")))
     album = client.post("/api/admin/albums", files=files, auth=AUTH).json()
     assert album["title"] == "From Tags" and album["artist"] == "Tagged" and album["year"] == 1999
+    assert album["sides"]["A"]["tracks"][0]["artist"] == "Tagged"
     assert [t["title"] for t in album["sides"]["A"]["tracks"]] == ["Song 1"]
     assert album["cover_url"] and client.get(album["cover_url"]).content.startswith(b"\x89PNG")
 
@@ -192,3 +193,72 @@ def test_password_hash(client, monkeypatch):
     monkeypatch.setattr(config, "ADMIN_PASSWORD_HASH", stored)
     assert client.get("/admin", auth=("admin", "s3cret")).status_code == 200
     assert client.post("/login", data={"username": "admin", "password": PASSWORD}).status_code == 401
+
+
+def test_disable_hides_from_app_but_not_admin(client):
+    album = upload(client, ["1.wav", "2.wav"], title="Hidden").json()
+    aid = album["id"]
+    audio = album["sides"]["A"]["tracks"][0]["audio_url"]
+    r = client.patch(f"/api/admin/albums/{aid}", json={"enabled": False}, auth=AUTH)
+    assert r.status_code == 200 and r.json()["enabled"] is False
+
+    assert client.get("/api/albums").json()["total"] == 0
+    assert client.get(f"/api/albums/{aid}").status_code == 404
+    assert client.get(audio).status_code == 404
+    admin = client.get("/api/admin/albums", auth=AUTH).json()
+    assert [a["title"] for a in admin["albums"]] == ["Hidden"] and admin["albums"][0]["enabled"] is False
+    assert client.get("/api/admin/albums", auth=("x", "y")).status_code == 401
+
+    client.patch(f"/api/admin/albums/{aid}", json={"enabled": True}, auth=AUTH)
+    assert client.get("/api/albums").json()["total"] == 1
+    assert client.get(audio).status_code == 200
+
+
+def test_rename_album_and_tracks(client):
+    album = upload(client, ["1.wav"], title="Old", artist="Band", year="1990").json()
+    aid = album["id"]
+    r = client.patch(f"/api/admin/albums/{aid}", json={"title": " New ", "artist": "Other", "year": None}, auth=AUTH)
+    data = r.json()
+    assert (data["title"], data["artist"], data["year"]) == ("New", "Other", None)
+    assert client.patch(f"/api/admin/albums/{aid}", json={"title": "  "}, auth=AUTH).status_code == 400
+
+    tid = data["sides"]["A"]["tracks"][0]["id"]
+    r = client.patch(f"/api/admin/tracks/{tid}", json={"title": "Song", "artist": "Guest"}, auth=AUTH)
+    t = r.json()["sides"]["A"]["tracks"][0]
+    assert (t["title"], t["artist"]) == ("Song", "Guest")
+
+
+def test_track_artist_falls_back_to_album_artist(client):
+    album = upload(client, ["1.wav"], title="T", artist="Album Band").json()
+    assert album["sides"]["A"]["tracks"][0]["artist"] == "Album Band"
+
+
+def test_old_database_is_migrated(tmp_path, monkeypatch):
+    import sqlite3
+
+    db_path = tmp_path / "vinilium.db"
+    conn = sqlite3.connect(db_path)
+    conn.executescript(
+        """
+        CREATE TABLE albums (id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL, artist TEXT NOT NULL DEFAULT '',
+            year INTEGER, cover_file TEXT, created_at TEXT NOT NULL DEFAULT '2026-01-01');
+        CREATE TABLE tracks (id INTEGER PRIMARY KEY AUTOINCREMENT, album_id INTEGER NOT NULL, side TEXT NOT NULL,
+            position INTEGER NOT NULL, title TEXT NOT NULL, duration_ms INTEGER NOT NULL DEFAULT 0,
+            file TEXT NOT NULL, size_bytes INTEGER NOT NULL DEFAULT 0);
+        INSERT INTO albums (title, artist) VALUES ('Legacy', 'Old Band');
+        INSERT INTO tracks (album_id, side, position, title, file) VALUES (1, 'A', 1, 'x', '1/missing.mp3');
+        """
+    )
+    conn.commit()
+    conn.close()
+    monkeypatch.setenv("VINILIUM_DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("VINILIUM_ADMIN_PASSWORD", PASSWORD)
+    from app import config, db, main
+
+    importlib.reload(config)
+    importlib.reload(db)
+    importlib.reload(main)
+    with TestClient(main.app) as c:
+        album = c.get("/api/albums/1").json()
+        assert album["enabled"] is True
+        assert album["sides"]["A"]["tracks"][0]["artist"] == "Old Band"

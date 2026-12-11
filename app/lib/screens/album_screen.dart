@@ -187,6 +187,14 @@ class _AlbumScreenState extends State<AlbumScreen> {
             child: Text('${side.label}${i + 1}', style: TextStyle(color: theme.hintColor, fontSize: 14)),
           ),
           title: Text(tracks[i].title, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 15)),
+          subtitle: album.trackArtist(tracks[i]).isEmpty
+              ? null
+              : Text(
+                  album.trackArtist(tracks[i]),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(color: theme.hintColor, fontSize: 13),
+                ),
           trailing: Text(formatDuration(tracks[i].duration), style: TextStyle(color: theme.hintColor)),
           onTap: () => _openPlayer(side: side, track: i),
         ),

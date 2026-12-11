@@ -32,6 +32,20 @@ def init() -> None:
     config.MEDIA_DIR.mkdir(parents=True, exist_ok=True)
     with connect() as conn:
         conn.executescript(SCHEMA)
+        _migrate(conn)
+
+
+def _columns(conn, table: str) -> set[str]:
+    return {r["name"] for r in conn.execute(f"PRAGMA table_info({table})")}
+
+
+def _migrate(conn) -> None:
+    """Adds columns introduced after the first release to existing databases."""
+    if "enabled" not in _columns(conn, "albums"):
+        conn.execute("ALTER TABLE albums ADD COLUMN enabled INTEGER NOT NULL DEFAULT 1")
+    if "artist" not in _columns(conn, "tracks"):
+        # NULL = not read yet; filled from the file tags on startup.
+        conn.execute("ALTER TABLE tracks ADD COLUMN artist TEXT")
 
 
 @contextmanager

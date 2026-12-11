@@ -10,7 +10,8 @@ import mutagen
 @dataclass
 class TrackInfo:
     title: str
-    artist: str
+    artist: str  # album artist (falls back to the track artist)
+    track_artist: str
     album: str
     year: int | None
     track_no: int | None
@@ -59,11 +60,12 @@ def read_track_info(path: Path, fallback_title: str) -> TrackInfo:
         duration = int(round((getattr(f.info, "length", 0) or 0) * 1000))
     title = _first(tags, "TIT2", "title", "TITLE", "\xa9nam") or fallback_title
     artist = _first(tags, "TPE2", "TPE1", "albumartist", "artist", "ARTIST", "aART", "\xa9ART")
+    track_artist = _first(tags, "TPE1", "artist", "ARTIST", "\xa9ART") or artist
     album = _first(tags, "TALB", "album", "ALBUM", "\xa9alb")
     year = _int_prefix(_first(tags, "TDRC", "TYER", "date", "DATE", "\xa9day"))
     track_no = _int_prefix(_first(tags, "TRCK", "tracknumber", "TRACKNUMBER", "trkn"))
     disc_no = _int_prefix(_first(tags, "TPOS", "discnumber", "DISCNUMBER", "disk"))
-    return TrackInfo(title, artist, album, year, track_no, disc_no, duration)
+    return TrackInfo(title, artist, track_artist, album, year, track_no, disc_no, duration)
 
 
 def extract_cover(path: Path) -> tuple[bytes, str] | None:

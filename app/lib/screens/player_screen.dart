@@ -675,11 +675,23 @@ class _PlayerScreenState extends State<PlayerScreen> with TickerProviderStateMix
             ),
             const SizedBox(width: 12),
             Expanded(
-              child: Text(
-                track == null ? 'На этой стороне нет треков' : '${_sp.currentIndex + 1}. ${track.title}',
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    track == null ? 'На этой стороне нет треков' : '${_sp.currentIndex + 1}. ${track.title}',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
+                  ),
+                  if (track != null && _album != null && _album!.trackArtist(track).isNotEmpty)
+                    Text(
+                      _album!.trackArtist(track),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(fontSize: 14, color: theme.colorScheme.primary),
+                    ),
+                ],
               ),
             ),
           ],
@@ -744,6 +756,14 @@ class _PlayerScreenState extends State<PlayerScreen> with TickerProviderStateMix
                   : Text('${_side.label}${i + 1}', style: TextStyle(color: theme.hintColor)),
             ),
             title: Text(_sp.tracks[i].title, maxLines: 1, overflow: TextOverflow.ellipsis),
+            subtitle: _album == null || _album!.trackArtist(_sp.tracks[i]).isEmpty
+                ? null
+                : Text(
+                    _album!.trackArtist(_sp.tracks[i]),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(color: theme.hintColor, fontSize: 12),
+                  ),
             trailing: Text(formatDuration(_sp.tracks[i].duration), style: TextStyle(color: theme.hintColor)),
             onTap: () => _playTrack(i),
           ),

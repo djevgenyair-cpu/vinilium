@@ -4,6 +4,7 @@ class Track {
     required this.id,
     required this.position,
     required this.title,
+    this.artist = '',
     required this.duration,
     required this.sizeBytes,
     required this.audioUrl,
@@ -13,6 +14,9 @@ class Track {
   final int id;
   final int position;
   final String title;
+
+  /// Performer of this track; the album artist when the tags have no other.
+  final String artist;
   final Duration duration;
   final int sizeBytes;
   final String audioUrl;
@@ -24,6 +28,7 @@ class Track {
     id: j['id'] as int,
     position: j['position'] as int,
     title: j['title'] as String,
+    artist: j['artist'] as String? ?? '',
     duration: Duration(milliseconds: (j['duration_ms'] as num?)?.toInt() ?? 0),
     sizeBytes: (j['size_bytes'] as num?)?.toInt() ?? 0,
     audioUrl: j['audio_url'] as String,
@@ -34,6 +39,7 @@ class Track {
     'id': id,
     'position': position,
     'title': title,
+    'artist': artist,
     'duration_ms': duration.inMilliseconds,
     'size_bytes': sizeBytes,
     'audio_url': audioUrl,
@@ -75,6 +81,9 @@ class Album {
   final Duration duration;
   final List<Track> sideA;
   final List<Track> sideB;
+
+  /// Who performs [t]: the track's own artist, or the album artist.
+  String trackArtist(Track t) => t.artist.isNotEmpty ? t.artist : artist;
 
   bool get hasSides => sideA.isNotEmpty || sideB.isNotEmpty;
 

@@ -37,13 +37,19 @@
   .album .meta small { color:var(--muted); }
   .album .actions { display:flex; flex-wrap:wrap; gap:6px; padding:0 12px 12px; }
   .album .actions button { padding:6px 10px; font-size:13px; }
-  dialog { background:var(--card); color:var(--text); border:1px solid var(--line); border-radius:12px; width:min(720px, 94vw); }
+  dialog { background:var(--card); color:var(--text); border:1px solid var(--line); border-radius:12px; width:min(980px, 96vw); }
   dialog::backdrop { background:rgba(0,0,0,.6); }
   .tracks { display:grid; grid-template-columns:1fr 1fr; gap:16px; }
   .tracks ul { list-style:none; margin:0; padding:0; min-height:40px; }
   .tracks li { display:flex; align-items:center; gap:6px; padding:6px 8px; border:1px solid var(--line); border-radius:6px; margin-bottom:6px; }
-  .tracks li span { flex:1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .tracks li .names { flex:1; min-width:0; display:flex; flex-direction:column; gap:4px; }
+  .tracks li input { padding:5px 8px; font-size:13px; }
+  .tracks li input.artist { color:var(--muted); }
+  .tracks li small { color:var(--muted); white-space:nowrap; }
   .tracks li button { padding:2px 8px; font-size:12px; }
+  .album.off { opacity:.55; }
+  .album .badge { display:inline-block; margin-top:4px; padding:1px 8px; border-radius:10px; font-size:12px; background:#3a2a22; color:var(--accent); }
+  .fields { display:grid; grid-template-columns: 2fr 2fr 1fr; gap:10px; margin-bottom:16px; }
 </style>
 </head>
 <body>
@@ -76,8 +82,13 @@
 </main>
 
 <dialog id="edit">
-  <h2 id="editTitle">Стороны</h2>
-  <p style="color:var(--muted);margin-top:0">Двигай треки между сторонами и меняй порядок.</p>
+  <h2 id="editTitle">Пластинка</h2>
+  <div class="fields">
+    <div><label>Название</label><input type="text" id="eTitle"></div>
+    <div><label>Исполнитель</label><input type="text" id="eArtist"></div>
+    <div><label>Год</label><input type="number" id="eYear" min="1900" max="2100"></div>
+  </div>
+  <p style="color:var(--muted);margin-top:0">Названия и исполнители треков редактируются прямо в списке. Стрелками меняй порядок и сторону.</p>
   <div class="tracks">
     <div><h3 style="color:var(--accent)">Сторона A</h3><ul id="sideA"></ul></div>
     <div><h3 style="color:var(--accent)">Сторона B</h3><ul id="sideB"></ul></div>
@@ -86,6 +97,7 @@
     <button class="ghost" id="editCancel">Отмена</button>
     <button id="editSave">Сохранить</button>
   </div>
+  <div class="status" id="editStatus"></div>
 </dialog>
 
 <script>
@@ -167,15 +179,17 @@ $("upload").onclick = () => {
 };
 
 async function loadAlbums() {
-  const res = await fetch("/api/albums?limit=200");
+  const res = await fetch("/api/admin/albums?limit=500");
   const data = await res.json();
   $("count").textContent = `· ${data.total}`;
   $("albums").innerHTML = data.albums.map((a) => `
-    <div class="album">
+    <div class="album ${a.enabled ? "" : "off"}">
       ${a.cover_url ? `<img src="${a.cover_url}?t=${Date.now()}" alt="">` : `<div class="nocover">без обложки</div>`}
-      <div class="meta"><b>${esc(a.title)}</b><small>${esc(a.artist)}${a.year ? " · " + a.year : ""} · ${a.track_count} тр. · ${fmt(a.duration_ms)}</small></div>
+      <div class="meta"><b>${esc(a.title)}</b><small>${esc(a.artist)}${a.year ? " · " + a.year : ""} · ${a.track_count} тр. · ${fmt(a.duration_ms)}</small>
+        ${a.enabled ? "" : `<span class="badge">отключена: не видна в приложении</span>`}</div>
       <div class="actions">
-        <button class="ghost" onclick="editSides(${a.id})">Стороны</button>
+        <button class="ghost" onclick="editAlbum(${a.id})">Изменить</button>
+        <button class="ghost" onclick="toggleAlbum(${a.id}, ${!a.enabled})">${a.enabled ? "Отключить" : "Включить"}</button>
         <button class="ghost" onclick="pickFor(${a.id}, 'tracks')">+ mp3</button>
         <button class="ghost" onclick="pickFor(${a.id}, 'cover')">Обложка</button>
         <button class="danger" onclick="removeAlbum(${a.id}, this)">Удалить</button>
@@ -220,9 +234,23 @@ async function removeAlbum(id, btn) {
   if (res.ok) loadAlbums();
 }
 
+async function toggleAlbum(id, enabled) {
+  const res = await fetch(`/api/admin/albums/${id}`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ enabled }),
+  });
+  if (res.ok) loadAlbums();
+}
+
 let editing = null;
 function renderSides() {
-  const item = (t, side, i, list) => `<li><span>${esc(t.title)} · ${fmt(t.duration_ms)}</span>
+  const item = (t, side, i, list) => `<li>
+    <div class="names">
+      <input type="text" value="${esc(t.title)}" placeholder="Название" oninput="editing.${side}[${i}].title = this.value">
+      <input type="text" class="artist" value="${esc(t.artist)}" placeholder="Исполнитель" oninput="editing.${side}[${i}].artist = this.value">
+    </div>
+    <small>${fmt(t.duration_ms)}</small>
     <button class="ghost" ${i === 0 ? "disabled" : ""} onclick="moveTrack('${side}',${i},-1)">↑</button>
     <button class="ghost" ${i === list.length - 1 ? "disabled" : ""} onclick="moveTrack('${side}',${i},1)">↓</button>
     <button class="ghost" onclick="switchSide('${side}',${i})">${side === "A" ? "→ B" : "← A"}</button></li>`;
@@ -231,26 +259,52 @@ function renderSides() {
 }
 function moveTrack(side, i, d) { const l = editing[side]; [l[i], l[i + d]] = [l[i + d], l[i]]; renderSides(); }
 function switchSide(side, i) {
-  const other = side === "A" ? "B" : "A";
   const [t] = editing[side].splice(i, 1);
   if (side === "A") editing.B.unshift(t); else editing.A.push(t);
   renderSides();
 }
-async function editSides(id) {
-  const a = await (await fetch(`/api/albums/${id}`)).json();
-  editing = { id, A: a.sides.A.tracks, B: a.sides.B.tracks };
-  $("editTitle").textContent = `Стороны · ${a.title}`;
+async function editAlbum(id) {
+  const a = await (await fetch(`/api/admin/albums/${id}`)).json();
+  const copy = (list) => list.map((t) => ({ ...t, original: { title: t.title, artist: t.artist } }));
+  editing = { id, A: copy(a.sides.A.tracks), B: copy(a.sides.B.tracks) };
+  $("editTitle").textContent = a.title;
+  $("eTitle").value = a.title;
+  $("eArtist").value = a.artist;
+  $("eYear").value = a.year ?? "";
+  $("editStatus").textContent = "";
   renderSides();
   $("edit").showModal();
 }
 $("editCancel").onclick = () => $("edit").close();
 $("editSave").onclick = async () => {
+  const title = $("eTitle").value.trim();
+  if (!title) { $("editStatus").textContent = "Название не может быть пустым"; return; }
+  const year = $("eYear").value.trim();
+  $("editStatus").textContent = "Сохраняю…";
   const res = await fetch(`/api/admin/albums/${editing.id}`, {
     method: "PATCH",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ side_a: editing.A.map((t) => t.id), side_b: editing.B.map((t) => t.id) }),
+    body: JSON.stringify({
+      title,
+      artist: $("eArtist").value.trim(),
+      year: year ? Number(year) : null,
+      side_a: editing.A.map((t) => t.id),
+      side_b: editing.B.map((t) => t.id),
+    }),
   });
-  if (res.ok) { $("edit").close(); loadAlbums(); }
+  if (!res.ok) { $("editStatus").textContent = "Не удалось сохранить"; return; }
+  for (const t of [...editing.A, ...editing.B]) {
+    if (t.title.trim() === t.original.title && t.artist.trim() === t.original.artist) continue;
+    if (!t.title.trim()) { $("editStatus").textContent = "У трека должно быть название"; return; }
+    const r = await fetch(`/api/admin/tracks/${t.id}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ title: t.title, artist: t.artist }),
+    });
+    if (!r.ok) { $("editStatus").textContent = `Не удалось сохранить трек «${t.title}»`; return; }
+  }
+  $("edit").close();
+  loadAlbums();
 };
 
 loadAlbums();
