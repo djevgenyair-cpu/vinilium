@@ -1,4 +1,4 @@
-fastapi==0.167.0
+fastapi>=0.115,<1  # newest version that supports the installed Python (3.10 on Ubuntu 22.04)
 uvicorn[standard]>=0.30
 python-multipart>=0.0.9
 mutagen>=1.47
