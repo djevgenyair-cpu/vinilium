@@ -10,6 +10,7 @@ import '../app_scope.dart';
 import '../data/models.dart';
 import '../player/side_player.dart';
 import '../widgets/cover_image.dart';
+import '../widgets/download_button.dart';
 import '../widgets/turntable.dart';
 
 enum _Arm {
@@ -33,10 +34,16 @@ enum _Arm {
 }
 
 class PlayerScreen extends StatefulWidget {
-  const PlayerScreen({super.key, required this.album});
+  const PlayerScreen({super.key, required this.album, this.startSide = RecordSide.a, this.startTrack});
 
-  /// Summary from the list; the full record with sides loads on open.
+  /// The record. If it comes without sides (a list summary), the full record loads on open.
   final Album album;
+
+  /// Side to put on the platter first.
+  final RecordSide startSide;
+
+  /// Track on [startSide] to drop the needle on once the record is in place.
+  final int? startTrack;
 
   @override
   State<PlayerScreen> createState() => _PlayerScreenState();
@@ -57,7 +64,7 @@ class _PlayerScreenState extends State<PlayerScreen> with TickerProviderStateMix
 
   Album? _album;
   String? _loadError;
-  RecordSide _side = RecordSide.a;
+  late RecordSide _side = widget.startSide;
   RecordSide? _flipTo;
 
   _Arm _arm = _Arm.rest;
@@ -112,7 +119,9 @@ class _PlayerScreenState extends State<PlayerScreen> with TickerProviderStateMix
   Future<void> _load() async {
     setState(() => _loadError = null);
     try {
-      final album = await AppScope.read(context).library.album(widget.album.id);
+      final album = widget.album.hasSides
+          ? widget.album
+          : await AppScope.read(context).library.album(widget.album.id);
       if (!mounted) return;
       _album = album;
       await _sp.load(album, _side);
@@ -127,7 +136,10 @@ class _PlayerScreenState extends State<PlayerScreen> with TickerProviderStateMix
 
   void _maybeEnter() {
     if (_routeReady && _album != null && !_entrance.isAnimating && _entrance.value == 0) {
-      _entrance.forward();
+      _entrance.forward().then((_) {
+        final track = widget.startTrack;
+        if (mounted && track != null && track < _sp.tracks.length) _playTrack(track);
+      });
     }
   }
 
@@ -347,7 +359,7 @@ class _PlayerScreenState extends State<PlayerScreen> with TickerProviderStateMix
                 Text(album.artist, style: TextStyle(fontSize: 13, color: Theme.of(context).hintColor)),
             ],
           ),
-          actions: [if (_album != null) _DownloadButton(album: _album!)],
+          actions: [if (_album != null) DownloadButton(album: _album!)],
         ),
         body: Stack(
           children: [
@@ -714,48 +726,6 @@ class _RoundButton extends StatelessWidget {
         const SizedBox(height: 6),
         Text(label, style: TextStyle(fontSize: 12, color: theme.hintColor)),
       ],
-    );
-  }
-}
-
-class _DownloadButton extends StatelessWidget {
-  const _DownloadButton({required this.album});
-
-  final Album album;
-
-  @override
-  Widget build(BuildContext context) {
-    final downloads = AppScope.of(context).downloads;
-    final progress = downloads.progress(album.id);
-    final messenger = ScaffoldMessenger.of(context);
-
-    if (progress != null) {
-      return IconButton(
-        tooltip: 'Отменить загрузку',
-        onPressed: () => downloads.cancel(album.id),
-        icon: SizedBox(width: 22, height: 22, child: CircularProgressIndicator(value: progress, strokeWidth: 2.5)),
-      );
-    }
-    if (downloads.isDownloaded(album.id)) {
-      return PopupMenuButton<String>(
-        icon: Icon(Icons.download_done, color: Theme.of(context).colorScheme.primary),
-        itemBuilder: (_) => const [PopupMenuItem(value: 'delete', child: Text('Удалить с телефона'))],
-        onSelected: (_) => downloads.delete(album.id),
-      );
-    }
-    return IconButton(
-      tooltip: 'Скачать для офлайна',
-      icon: const Icon(Icons.download_rounded),
-      onPressed: () async {
-        try {
-          await downloads.download(album);
-          if (downloads.isDownloaded(album.id)) {
-            messenger.showSnackBar(SnackBar(content: Text('«${album.title}» доступна без интернета')));
-          }
-        } catch (_) {
-          messenger.showSnackBar(const SnackBar(content: Text('Не удалось скачать пластинку')));
-        }
-      },
     );
   }
 }

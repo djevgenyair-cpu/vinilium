@@ -5,7 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import '../app_scope.dart';
 import '../data/models.dart';
 import '../widgets/record_card.dart';
-import 'player_screen.dart';
+import 'album_screen.dart';
 import 'settings_screen.dart';
 
 class HomeScreen extends StatefulWidget {
@@ -66,9 +66,9 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   void _open(Album album) {
     Navigator.of(context).push(
       PageRouteBuilder(
-        transitionDuration: const Duration(milliseconds: 650),
-        reverseTransitionDuration: const Duration(milliseconds: 550),
-        pageBuilder: (_, _, _) => PlayerScreen(album: album),
+        transitionDuration: const Duration(milliseconds: 500),
+        reverseTransitionDuration: const Duration(milliseconds: 400),
+        pageBuilder: (_, _, _) => AlbumScreen(album: album),
         transitionsBuilder: (_, animation, _, child) =>
             FadeTransition(opacity: CurvedAnimation(parent: animation, curve: Curves.easeOut), child: child),
       ),
