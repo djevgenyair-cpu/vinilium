@@ -9,6 +9,7 @@ on:
 
 permissions:
   contents: write
+  packages: write
 
 jobs:
   server:
@@ -70,6 +71,53 @@ jobs:
           curl -fsS -o /dev/null -d username=tester -d password=install-test-pass http://127.0.0.1:8011/login -w '%{http_code}\n'
       - if: failure()
         run: sudo journalctl -u vinilium -n 80 --no-pager
+
+  docker:
+    # Ready-made image for Synology Container Manager and other Docker hosts.
+    runs-on: ubuntu-latest
+    env:
+      IMAGE: ghcr.io/${{ github.repository_owner }}/vinilium-server
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-qemu-action@v3
+      - uses: docker/setup-buildx-action@v3
+      - name: Build for a local test
+        uses: docker/build-push-action@v6
+        with:
+          context: server
+          load: true
+          tags: vinilium-test
+      - name: Test the image
+        run: |
+          set -e
+          mkdir -p /tmp/vdata
+          docker run -d --name vt -p 8012:8000 -v /tmp/vdata:/data \
+            -e VINILIUM_ADMIN_USER=tester -e VINILIUM_ADMIN_PASSWORD=docker-pass vinilium-test
+          for i in $(seq 1 20); do curl -fsS http://127.0.0.1:8012/api/health && break; sleep 1; done
+          test "$(curl -s -o /dev/null -w '%{http_code}' -d username=tester -d password=bad http://127.0.0.1:8012/login)" = 401
+          curl -fsS -c jar -o /dev/null -d username=tester -d password=docker-pass http://127.0.0.1:8012/login
+          sudo apt-get install -y -qq ffmpeg >/dev/null
+          ffmpeg -loglevel error -f lavfi -i sine=d=1 /tmp/t1.mp3
+          curl -fsS -b jar -F files=@/tmp/t1.mp3 http://127.0.0.1:8012/api/admin/albums | head -c 120; echo
+          ls -la /tmp/vdata/media
+          docker logs vt | tail -5
+      - name: Log in to GitHub Packages
+        if: github.event_name != 'pull_request'
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Push (amd64 + arm64)
+        if: github.event_name != 'pull_request'
+        uses: docker/build-push-action@v6
+        with:
+          context: server
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: |
+            ${{ env.IMAGE }}:latest
+            ${{ env.IMAGE }}:${{ github.sha }}
 
   android:
     runs-on: ubuntu-latest

@@ -1,0 +1,16 @@
+# VINILIUM server for Synology Container Manager (Project).
+# Change the three lines marked "<-- change" before starting.
+services:
+  vinilium:
+    image: ghcr.io/djevgenyair-cpu/vinilium-server:latest
+    container_name: vinilium
+    ports:
+      - "8000:8000"          # left number: port on the NAS, change it if 8000 is taken
+    environment:
+      VINILIUM_ADMIN_USER: "admin"                     # <-- change: admin login
+      VINILIUM_ADMIN_PASSWORD: "change-me-please"      # <-- change: admin password
+      VINILIUM_SECRET_KEY: "put-any-long-random-text"  # <-- change: keeps you logged in after restarts
+      TZ: "Europe/Moscow"
+    volumes:
+      - ./data:/data         # records and database, next to this file on the NAS
+    restart: unless-stopped

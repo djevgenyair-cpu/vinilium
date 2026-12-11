@@ -32,6 +32,12 @@ cd vinilium/server
 sudo ./install.sh     # спросит логин, пароль и порт
 ```
 
+### Synology (Container Manager)
+
+Готовый образ `ghcr.io/djevgenyair-cpu/vinilium-server`, пошагово:
+[docs/INSTALL_SYNOLOGY.md](docs/INSTALL_SYNOLOGY.md). Пример docker-compose:
+[deploy/synology/docker-compose.yml](deploy/synology/docker-compose.yml).
+
 ### Запуск в Docker
 
 ```bash
