@@ -8,6 +8,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../app_scope.dart';
 import '../data/models.dart';
+import '../player/scratch.dart';
 import '../player/side_player.dart';
 import '../widgets/cover_image.dart';
 import '../widgets/download_button.dart';
@@ -57,6 +58,7 @@ class _PlayerScreenState extends State<PlayerScreen> with TickerProviderStateMix
   final _unit = TurntableGeometry(1);
 
   late final SidePlayer _sp;
+  late final ScratchAudio _scratch;
   late final AnimationController _entrance;
   late final AnimationController _flip;
   late final Ticker _ticker;
@@ -81,6 +83,15 @@ class _PlayerScreenState extends State<PlayerScreen> with TickerProviderStateMix
   int _rpm = 33;
   double _pitch = 0; // -0.08..0.08
 
+  // Scratching: the finger holds the record while it plays.
+  final Stopwatch _clock = Stopwatch()..start();
+  bool _scratching = false;
+  double _fingerAngle = 0;
+  double _fingerOmega = 0;
+  int _lastMoveUs = 0;
+  int _lastScratchApplyUs = 0;
+  int _rampUntilUs = 0;
+
   bool _closing = false;
   bool _routeReady = false;
 
@@ -89,6 +100,7 @@ class _PlayerScreenState extends State<PlayerScreen> with TickerProviderStateMix
     super.initState();
     final scope = AppScope.read(context);
     _sp = SidePlayer(settings: scope.settings, downloads: scope.downloads);
+    _scratch = ScratchAudio(_sp)..init();
     _entrance = AnimationController(vsync: this, duration: const Duration(milliseconds: 1100));
     _flip = AnimationController(vsync: this, duration: const Duration(milliseconds: 1000));
     _ticker = createTicker(_tick)..start();
@@ -149,11 +161,15 @@ class _PlayerScreenState extends State<PlayerScreen> with TickerProviderStateMix
     _ticker.dispose();
     _entrance.dispose();
     _flip.dispose();
+    _scratch.dispose();
     _sp.dispose();
     super.dispose();
   }
 
   double get _speed => _rpm / (100 / 3) * (1 + _pitch);
+
+  /// Platter speed in rad/s at the selected rpm and pitch.
+  double get _nominalOmega => 2 * math.pi * _rpm / 60 * (1 + _pitch);
 
   // ------------------------------------------------------------------ frame loop
 
@@ -161,12 +177,37 @@ class _PlayerScreenState extends State<PlayerScreen> with TickerProviderStateMix
     final dt = ((elapsed - _lastTick).inMicroseconds / 1e6).clamp(0.0, 0.05);
     _lastTick = elapsed;
 
-    // Platter inertia: spins up in about a second, coasts down a little slower.
-    final targetOmega = _motorOn ? 2 * math.pi * _rpm / 60 * (1 + _pitch) : 0.0;
-    final k = targetOmega > _omega ? 3.0 : 2.0;
-    _omega += (targetOmega - _omega) * math.min(1.0, dt * k);
-    if (_omega.abs() < 0.002) _omega = 0;
-    _rotation = (_rotation + _omega * dt) % (2 * math.pi);
+    final now = _clock.elapsedMicroseconds;
+    final targetOmega = _motorOn ? _nominalOmega : 0.0;
+    if (_scratching && _arm != _Arm.playing) {
+      // Paused, stopped or flipped from the buttons mid-scratch.
+      _scratching = false;
+      unawaited(_scratch.end());
+    }
+    if (_scratching) {
+      // The finger turns the record; a finger held still stops it.
+      if (now - _lastMoveUs > 60000) _fingerOmega *= math.pow(0.02, dt).toDouble();
+      _omega = _fingerOmega;
+      if (now - _lastScratchApplyUs > 50000) {
+        _lastScratchApplyUs = now;
+        _scratch.apply(ratio: _fingerOmega / _nominalOmega, normalSpeed: _speed, nominalOmega: _nominalOmega);
+      }
+    } else {
+      // Platter inertia: spins up in about a second, coasts down a little slower.
+      // After a scratch the motor pulls the record back to speed a bit faster.
+      final k = now < _rampUntilUs ? 6.0 : (targetOmega > _omega ? 3.0 : 2.0);
+      _omega += (targetOmega - _omega) * math.min(1.0, dt * k);
+      if (_omega.abs() < 0.002) _omega = 0;
+      _rotation = (_rotation + _omega * dt) % (2 * math.pi);
+      if (_rampUntilUs != 0 && now - _lastScratchApplyUs > 50000) {
+        // The music follows the platter while it gets back to speed.
+        _lastScratchApplyUs = now;
+        final done = now >= _rampUntilUs;
+        final ratio = done || targetOmega == 0 ? 1.0 : (_omega / targetOmega).clamp(0.25, 3.0);
+        _sp.setSpeed(_speed * ratio);
+        if (done) _rampUntilUs = 0;
+      }
+    }
 
     double targetLift = 1;
     switch (_arm) {
@@ -251,6 +292,10 @@ class _PlayerScreenState extends State<PlayerScreen> with TickerProviderStateMix
 
   Future<void> _onSideEnded() async {
     // The run-out groove: the arm lifts and goes home by itself.
+    if (_scratching) {
+      _scratching = false;
+      unawaited(_scratch.end());
+    }
     _motorOn = false;
     _arm = _Arm.returning;
     await _sp.pause();
@@ -304,18 +349,29 @@ class _PlayerScreenState extends State<PlayerScreen> with TickerProviderStateMix
 
   void _onPanStart(DragStartDetails d, TurntableGeometry g) {
     if (_busy || !_hasTracks || _entrance.value < 1) return;
-    if (!g.hitsArm(d.localPosition, _theta)) return;
+    if (!g.hitsArm(d.localPosition, _theta)) {
+      _maybeStartScratch(d.localPosition, g);
+      return;
+    }
     if (_arm == _Arm.playing) _sp.pause();
     _arm = _Arm.dragging;
     HapticFeedback.selectionClick();
   }
 
   void _onPanUpdate(DragUpdateDetails d, TurntableGeometry g) {
+    if (_scratching) {
+      _scratchMove(d.localPosition, g);
+      return;
+    }
     if (_arm != _Arm.dragging) return;
     _theta = g.thetaForTouch(d.localPosition);
   }
 
   void _onPanEnd() {
+    if (_scratching) {
+      _endScratch();
+      return;
+    }
     if (_arm != _Arm.dragging) return;
     final f = _unit.fractionForTheta(_theta);
     if (f < -0.02) {
@@ -333,6 +389,49 @@ class _PlayerScreenState extends State<PlayerScreen> with TickerProviderStateMix
       HapticFeedback.lightImpact();
       _dropNeedle();
     }
+  }
+
+  // ------------------------------------------------------------------ scratching
+
+  void _maybeStartScratch(Offset p, TurntableGeometry g) {
+    if (_arm != _Arm.playing) return;
+    final r = (p - g.center).distance;
+    // Anywhere on the vinyl or the label, but not on the spindle itself.
+    if (r > g.recordR || r < g.labelR * 0.15) return;
+    _scratching = true;
+    _fingerAngle = (p - g.center).direction;
+    _fingerOmega = _omega;
+    _lastMoveUs = _clock.elapsedMicroseconds;
+    _rampUntilUs = 0;
+    _scratch.begin();
+    HapticFeedback.selectionClick();
+  }
+
+  void _scratchMove(Offset p, TurntableGeometry g) {
+    final now = _clock.elapsedMicroseconds;
+    final a = (p - g.center).direction;
+    var delta = a - _fingerAngle;
+    if (delta > math.pi) delta -= 2 * math.pi;
+    if (delta < -math.pi) delta += 2 * math.pi;
+    _fingerAngle = a;
+    final dt = math.max(0.004, (now - _lastMoveUs) / 1e6);
+    _lastMoveUs = now;
+    _fingerOmega = _fingerOmega * 0.55 + (delta / dt) * 0.45;
+    _rotation = (_rotation + delta) % (2 * math.pi);
+    _scratch.addRotation(delta);
+  }
+
+  void _endScratch() {
+    _scratching = false;
+    unawaited(_scratch.end());
+    if (_arm != _Arm.playing) return;
+    // Let go: the motor brings the record back to speed and the music follows.
+    _motorOn = true;
+    _omega = _fingerOmega.clamp(-_nominalOmega * 3, _nominalOmega * 3);
+    _rampUntilUs = _clock.elapsedMicroseconds + 700000;
+    _lastScratchApplyUs = 0;
+    _sp.setSpeed(_speed * (_omega / _nominalOmega).clamp(0.25, 3.0));
+    if (!_sp.playing) _sp.resume();
   }
 
   // ------------------------------------------------------------------ UI

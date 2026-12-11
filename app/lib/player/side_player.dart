@@ -101,6 +101,13 @@ class SidePlayer {
     await _player.seek(within < Duration.zero ? Duration.zero : within, index: i);
   }
 
+  /// Moves to a position measured from the start of the side.
+  Future<void> seekPosition(Duration p) {
+    final ms = _duration.inMilliseconds;
+    if (ms == 0) return Future.value();
+    return seekFraction(p.inMilliseconds / ms);
+  }
+
   Future<void> seekToTrack(int index) async {
     if (index < 0 || index >= _offsets.length) return;
     await _player.seek(Duration.zero, index: index);
@@ -114,6 +121,9 @@ class SidePlayer {
   }
 
   Future<void> pause() => _player.pause();
+
+  /// Continues from where it is, without restarting a finished side.
+  void resume() => unawaited(_player.play());
 
   Future<void> stop() async {
     await _player.pause();
